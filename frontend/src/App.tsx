@@ -46,6 +46,8 @@ function App() {
   const [filterCategory, setFilterCategory] = useState('')
   const [filterStatus, setFilterStatus] = useState('')
   const [search, setSearch] = useState('')
+  const [selectedComplaint, setSelectedComplaint] = useState<Complaint | null>(null)
+  const [updatingId, setUpdatingId] = useState<string | null>(null)
 
   const [voiceConnecting, setVoiceConnecting] = useState(false)
   const [voiceConnected, setVoiceConnected] = useState(false)
@@ -63,7 +65,7 @@ function App() {
     try {
       const result = await complaintsApi.list({
         page,
-        pageSize: 20,
+        pageSize: 100,
         category: filterCategory || undefined,
         status: filterStatus || undefined,
         search: search || undefined,
@@ -215,6 +217,29 @@ console.log(
     setVoiceConnected(false)
   }
 
+  async function updateStatus(complaintId: string, nextStatus: ComplaintStatus) {
+    setUpdatingId(complaintId)
+    setNotice(null)
+    try {
+      const updated = await complaintsApi.updateStatus(complaintId, nextStatus)
+      setComplaints((current) => current ? {
+        ...current,
+        items: current.items.map((item) => item.complaint_id === complaintId ? updated : item),
+      } : current)
+      setSelectedComplaint((current) => current?.complaint_id === complaintId ? updated : current)
+      setNotice({ type: 'success', text: `${complaintId} moved to ${nextStatus}.` })
+    } catch (error) {
+      setNotice({ type: 'error', text: error instanceof Error ? error.message : 'Could not update status.' })
+    } finally {
+      setUpdatingId(null)
+    }
+  }
+
+  const dashboardItems = complaints?.items ?? []
+  const registeredCount = dashboardItems.filter((item) => item.status === 'Registered').length
+  const activeCount = dashboardItems.filter((item) => item.status === 'Assigned' || item.status === 'In Progress').length
+  const resolvedCount = dashboardItems.filter((item) => item.status === 'Resolved').length
+
   return (
     <main className="municipal-app">
       <header className="topbar">
@@ -231,7 +256,7 @@ console.log(
       <nav className="tabs" aria-label="Municipal services">
         <button className={tab === 'register' ? 'active' : ''} onClick={() => setTab('register')}>Register complaint</button>
         <button className={tab === 'status' ? 'active' : ''} onClick={() => setTab('status')}>Check status</button>
-        <button className={tab === 'complaints' ? 'active' : ''} onClick={() => setTab('complaints')}>Complaint register</button>
+        <button className={tab === 'complaints' ? 'active' : ''} onClick={() => setTab('complaints')}>Officer dashboard</button>
         <button className={tab === 'voice' ? 'active' : ''} onClick={() => setTab('voice')}>Voice assistant</button>
       </nav>
 
@@ -268,16 +293,66 @@ console.log(
       )}
 
       {tab === 'complaints' && (
-        <section className="panel wide-panel">
-          <div className="list-tools">
-            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search complaints" />
-            <select value={filterCategory} onChange={(event) => setFilterCategory(event.target.value)}><option value="">All categories</option>{categories.map((item) => <option key={item}>{item}</option>)}</select>
-            <select value={filterStatus} onChange={(event) => setFilterStatus(event.target.value)}><option value="">All statuses</option>{statuses.map((item) => <option key={item}>{item}</option>)}</select>
-            <button className="secondary" onClick={() => void loadComplaints()}>Apply</button>
+        <section className="dashboard-panel">
+          <div className="dashboard-heading">
+            <div><span className="eyebrow">Operations overview</span><h1>Complaint dashboard</h1><p>Review, prioritize, and update municipal complaints.</p></div>
+            <button className="secondary refresh-button" onClick={() => void loadComplaints(complaints?.page || 1)}>↻ Refresh</button>
           </div>
-          <div className="table-wrap"><table><thead><tr><th>ID</th><th>Category</th><th>Location</th><th>Status</th><th>Registered</th></tr></thead><tbody>{complaints?.items.map((item) => <tr key={item.complaint_id}><td>{item.complaint_id}</td><td>{item.category}</td><td>{item.location}</td><td><span className="status-pill">{item.status}</span></td><td>{new Date(item.created_at).toLocaleString()}</td></tr>)}</tbody></table></div>
-          {!complaints?.items.length && <p className="empty">No complaints found.</p>}
-          {complaints && complaints.total_pages > 1 && <div className="pager"><button disabled={complaints.page <= 1} onClick={() => void loadComplaints(complaints.page - 1)}>Previous</button><span>Page {complaints.page} of {complaints.total_pages}</span><button disabled={complaints.page >= complaints.total_pages} onClick={() => void loadComplaints(complaints.page + 1)}>Next</button></div>}
+
+          <div className="stat-grid">
+            <article className="stat-card"><span className="stat-icon blue">▥</span><div><p>Total complaints</p><strong>{complaints?.total ?? 0}</strong></div></article>
+            <article className="stat-card"><span className="stat-icon amber">●</span><div><p>New / registered</p><strong>{registeredCount}</strong></div></article>
+            <article className="stat-card"><span className="stat-icon purple">◷</span><div><p>In active work</p><strong>{activeCount}</strong></div></article>
+            <article className="stat-card"><span className="stat-icon green">✓</span><div><p>Resolved</p><strong>{resolvedCount}</strong></div></article>
+          </div>
+
+          <div className="dashboard-table-card">
+            <div className="list-tools dashboard-tools">
+              <label className="search-field"><span>⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void loadComplaints() }} placeholder="Search ID, location, or citizen" /></label>
+              <select aria-label="Filter by category" value={filterCategory} onChange={(event) => setFilterCategory(event.target.value)}><option value="">All categories</option>{categories.map((item) => <option key={item}>{item}</option>)}</select>
+              <select aria-label="Filter by status" value={filterStatus} onChange={(event) => setFilterStatus(event.target.value)}><option value="">All statuses</option>{statuses.map((item) => <option key={item}>{item}</option>)}</select>
+              <button className="primary filter-button" onClick={() => void loadComplaints()}>Apply filters</button>
+            </div>
+
+            <div className="table-wrap">
+              <table className="complaints-table">
+                <thead><tr><th>Complaint</th><th>Category</th><th>Location</th><th>Citizen</th><th>Status</th><th>Registered</th><th /></tr></thead>
+                <tbody>
+                  {complaints?.items.map((item) => (
+                    <tr key={item.complaint_id} className={selectedComplaint?.complaint_id === item.complaint_id ? 'selected-row' : ''}>
+                      <td><button className="id-button" onClick={() => setSelectedComplaint(item)}>{item.complaint_id}</button></td>
+                      <td><span className="category-text">{item.category}</span></td>
+                      <td><div className="location-cell"><strong>{item.location}</strong><small>{item.landmark}</small></div></td>
+                      <td>{item.citizen_name || 'Anonymous'}<small className="cell-subtext">{item.preferred_language}</small></td>
+                      <td><select className={`status-select status-${item.status.toLowerCase().replaceAll(' ', '-')}`} aria-label={`Status for ${item.complaint_id}`} value={item.status} disabled={updatingId === item.complaint_id} onChange={(event) => void updateStatus(item.complaint_id, event.target.value as ComplaintStatus)}>{statuses.map((status) => <option key={status}>{status}</option>)}</select></td>
+                      <td><div className="date-cell"><strong>{new Date(item.created_at).toLocaleDateString()}</strong><small>{new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small></div></td>
+                      <td><button className="row-action" aria-label={`View ${item.complaint_id}`} onClick={() => setSelectedComplaint(item)}>›</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {!complaints?.items.length && <p className="empty"><span>⌕</span>No complaints found. Try changing your filters.</p>}
+            {complaints && complaints.total_pages > 1 && <div className="pager"><button className="secondary" disabled={complaints.page <= 1} onClick={() => void loadComplaints(complaints.page - 1)}>← Previous</button><span>Page {complaints.page} of {complaints.total_pages}</span><button className="secondary" disabled={complaints.page >= complaints.total_pages} onClick={() => void loadComplaints(complaints.page + 1)}>Next →</button></div>}
+          </div>
+
+          {selectedComplaint && (
+            <aside className="detail-drawer" aria-label="Complaint details">
+              <div className="drawer-header"><div><span>Complaint details</span><strong>{selectedComplaint.complaint_id}</strong></div><button aria-label="Close details" onClick={() => setSelectedComplaint(null)}>×</button></div>
+              <div className="drawer-status"><span className="status-pill">{selectedComplaint.status}</span><small>Updated {new Date(selectedComplaint.updated_at).toLocaleString()}</small></div>
+              <dl>
+                <div><dt>Category</dt><dd>{selectedComplaint.category}</dd></div>
+                <div><dt>Location</dt><dd>{selectedComplaint.location}</dd></div>
+                <div><dt>Landmark</dt><dd>{selectedComplaint.landmark}</dd></div>
+                <div><dt>Citizen</dt><dd>{selectedComplaint.citizen_name || 'Anonymous'}</dd></div>
+                <div><dt>Phone</dt><dd>{selectedComplaint.citizen_phone || 'Not provided'}</dd></div>
+                <div><dt>Language</dt><dd>{selectedComplaint.preferred_language}</dd></div>
+              </dl>
+              <div className="drawer-description"><dt>Issue description</dt><p>{selectedComplaint.description}</p></div>
+              <label className="drawer-status-control">Change status<select value={selectedComplaint.status} disabled={updatingId === selectedComplaint.complaint_id} onChange={(event) => void updateStatus(selectedComplaint.complaint_id, event.target.value as ComplaintStatus)}>{statuses.map((status) => <option key={status}>{status}</option>)}</select></label>
+            </aside>
+          )}
         </section>
       )}
 

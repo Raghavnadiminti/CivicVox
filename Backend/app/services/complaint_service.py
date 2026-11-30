@@ -248,3 +248,33 @@ async def list_complaints(
         page_size=page_size,
         total_pages=total_pages,
     )
+
+
+async def update_complaint_status(
+    db: AsyncSession,
+    complaint_id: str,
+    status: ComplaintStatus,
+) -> ComplaintResponse:
+    normalized = complaint_id.strip().upper()
+    if not COMPLAINT_ID_PATTERN.match(normalized):
+        raise ComplaintNotFoundError(normalized)
+
+    try:
+        record = (
+            await db.execute(select(Complaint).where(Complaint.complaint_id == normalized))
+        ).scalar_one_or_none()
+        if record is None:
+            raise ComplaintNotFoundError(normalized)
+
+        record.status = status.value
+        record.updated_at = datetime.now(UTC)
+        await db.commit()
+        await db.refresh(record)
+        return _to_response(record)
+    except ComplaintNotFoundError:
+        await db.rollback()
+        raise
+    except DBAPIError as exc:
+        await db.rollback()
+        logger.error("Database error while updating complaint: %s", type(exc).__name__)
+        raise DatabaseUnavailableError("Database error while updating complaint") from exc

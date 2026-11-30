@@ -9,6 +9,7 @@ from app.schemas.complaint import (
     ComplaintCreate,
     ComplaintListResponse,
     ComplaintResponse,
+    ComplaintStatusUpdate,
     ErrorResponse,
     normalize_category,
     normalize_language,
@@ -142,3 +143,22 @@ async def list_complaints(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={"error": "database_unavailable", "detail": str(exc)},
         ) from exc
+
+
+@router.patch(
+    "/{complaint_id}",
+    response_model=ComplaintResponse,
+    responses={404: {"model": ErrorResponse, "description": "Complaint not found"}, 503: {"model": ErrorResponse, "description": "Database unavailable"}},
+)
+async def update_complaint_status(
+    complaint_id: str,
+    payload: ComplaintStatusUpdate,
+    db: AsyncSession = Depends(get_db),
+) -> ComplaintResponse:
+    """Update the workflow status of a complaint."""
+    try:
+        return await complaint_service.update_complaint_status(db, complaint_id, payload.status)
+    except ComplaintNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"error": "complaint_not_found", "detail": str(exc)}) from exc
+    except DatabaseUnavailableError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail={"error": "database_unavailable", "detail": str(exc)}) from exc

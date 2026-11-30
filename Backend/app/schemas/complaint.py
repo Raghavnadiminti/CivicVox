@@ -203,3 +203,14 @@ class ErrorResponse(BaseModel):
     error: str
     detail: str
     existing_complaint_id: str | None = None
+
+
+class ComplaintStatusUpdate(BaseModel):
+    """Payload for municipal officers to change a complaint lifecycle status."""
+
+    status: ComplaintStatus
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def _validate_status(cls, value: object) -> ComplaintStatus:
+        return normalize_status(value)

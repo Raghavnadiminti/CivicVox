@@ -78,6 +78,12 @@ export const complaintsApi = {
   get(complaintId: string) {
     return request<Complaint>(`/api/v1/complaints/${encodeURIComponent(complaintId.trim().toUpperCase())}`)
   },
+  updateStatus(complaintId: string, status: ComplaintStatus) {
+    return request<Complaint>(`/api/v1/complaints/${encodeURIComponent(complaintId.trim().toUpperCase())}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    })
+  },
   list(params: { page?: number; pageSize?: number; category?: string; status?: string; search?: string } = {}) {
     const searchParams = new URLSearchParams()
     searchParams.set('page', String(params.page || 1))

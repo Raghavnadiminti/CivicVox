@@ -325,3 +325,118 @@ th { color: #667085; font-size: 13px; }
   .span-two { grid-column: auto; }
   .section-heading h1, .panel h1 { font-size: 24px; }
 }
+
+/* Municipal officer dashboard */
+.dashboard-panel {
+  position: relative;
+  min-height: 650px;
+}
+.dashboard-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-bottom: 22px;
+}
+.dashboard-heading h1 { margin: 4px 0 5px; color: #101828; font-size: 32px; }
+.dashboard-heading p { color: #667085; }
+.eyebrow { color: #175cd3; font-size: 12px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
+.refresh-button { border: 1px solid #d0d5dd; background: #fff; }
+.stat-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 16px; }
+.stat-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 96px;
+  box-sizing: border-box;
+  padding: 18px;
+  border: 1px solid #eaecf0;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 4px 14px rgba(16, 24, 40, 0.04);
+}
+.stat-card p { margin: 0 0 3px; color: #667085; font-size: 13px; }
+.stat-card strong { color: #101828; font-size: 26px; }
+.stat-icon { display: grid; width: 42px; height: 42px; flex: 0 0 42px; place-items: center; border-radius: 11px; font-weight: 800; }
+.stat-icon.blue { background: #eff8ff; color: #175cd3; }
+.stat-icon.amber { background: #fffaeb; color: #b54708; }
+.stat-icon.purple { background: #f4f3ff; color: #6938ef; }
+.stat-icon.green { background: #ecfdf3; color: #067647; }
+.dashboard-table-card { overflow: hidden; border: 1px solid #e4e7ec; border-radius: 14px; background: #fff; }
+.dashboard-tools { grid-template-columns: 2fr 1fr 1fr auto; align-items: center; margin: 0; padding: 14px; border-bottom: 1px solid #eaecf0; }
+.search-field { position: relative; }
+.search-field span { position: absolute; z-index: 1; left: 12px; top: 50%; transform: translateY(-50%); color: #98a2b3; }
+.search-field input { padding-left: 34px; }
+.filter-button { white-space: nowrap; }
+.complaints-table { table-layout: fixed; }
+.complaints-table th { height: 44px; background: #f9fafb; }
+.complaints-table th:nth-child(1) { width: 150px; }
+.complaints-table th:nth-child(2) { width: 150px; }
+.complaints-table th:nth-child(3) { width: 220px; }
+.complaints-table th:nth-child(4) { width: 130px; }
+.complaints-table th:nth-child(5) { width: 145px; }
+.complaints-table th:nth-child(6) { width: 120px; }
+.complaints-table th:last-child { width: 36px; }
+.complaints-table td { color: #344054; font-size: 14px; }
+.complaints-table tbody tr { transition: background 0.15s ease; }
+.complaints-table tbody tr:hover, .complaints-table tbody tr.selected-row { background: #f8fbff; }
+.id-button { border: 0; background: transparent; color: #175cd3; padding: 4px 0; font-weight: 800; }
+.category-text { display: inline-block; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.location-cell, .date-cell { display: flex; flex-direction: column; }
+.location-cell strong, .date-cell strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.location-cell small, .date-cell small, .cell-subtext { display: block; color: #98a2b3; font-size: 12px; }
+.status-select { min-width: 132px; padding: 7px 28px 7px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+.status-registered { border-color: #b2ddff; background: #eff8ff; color: #175cd3; }
+.status-assigned { border-color: #d9d6fe; background: #f4f3ff; color: #5925dc; }
+.status-in-progress { border-color: #fedf89; background: #fffaeb; color: #b54708; }
+.status-resolved { border-color: #abefc6; background: #ecfdf3; color: #067647; }
+.status-rejected { border-color: #fecdca; background: #fffbfa; color: #b42318; }
+.row-action { width: 28px; height: 28px; border: 1px solid #eaecf0; background: #fff; color: #667085; padding: 0; font-size: 20px; }
+.detail-drawer {
+  position: fixed;
+  z-index: 20;
+  right: 20px;
+  top: 20px;
+  bottom: 20px;
+  width: min(390px, calc(100vw - 40px));
+  box-sizing: border-box;
+  overflow-y: auto;
+  border: 1px solid #e4e7ec;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: -12px 10px 38px rgba(16, 24, 40, 0.18);
+  padding: 20px;
+}
+.drawer-header { display: flex; align-items: flex-start; justify-content: space-between; padding-bottom: 16px; border-bottom: 1px solid #eaecf0; }
+.drawer-header div { display: flex; flex-direction: column; }
+.drawer-header span { color: #667085; font-size: 13px; }
+.drawer-header strong { color: #101828; font-size: 18px; }
+.drawer-header button { width: 34px; height: 34px; border: 1px solid #eaecf0; background: #fff; color: #667085; padding: 0; font-size: 22px; }
+.drawer-status { display: flex; align-items: center; justify-content: space-between; padding: 16px 0 6px; }
+.drawer-status small { color: #98a2b3; }
+.detail-drawer dl { margin: 10px 0 0; }
+.detail-drawer dl div { display: grid; grid-template-columns: 110px 1fr; gap: 10px; padding: 10px 0; border-bottom: 1px solid #f2f4f7; }
+.detail-drawer dt { color: #667085; font-size: 13px; }
+.detail-drawer dd { margin: 0; color: #344054; font-size: 14px; }
+.drawer-description { margin-top: 16px; padding: 14px; border-radius: 10px; background: #f9fafb; }
+.drawer-description dt { margin-bottom: 6px; font-weight: 700; }
+.drawer-description p { color: #344054; font-size: 14px; }
+.drawer-status-control { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; color: #344054; font-weight: 700; }
+.empty span { margin-right: 6px; }
+
+@media (max-width: 980px) {
+  .stat-grid { grid-template-columns: repeat(2, 1fr); }
+  .dashboard-tools { grid-template-columns: 1fr 1fr; }
+  .search-field { grid-column: 1 / -1; }
+  .filter-button { width: 100%; }
+  .complaints-table { min-width: 900px; }
+}
+@media (max-width: 760px) {
+  .dashboard-heading { align-items: flex-start; }
+  .dashboard-heading h1 { font-size: 24px; }
+  .refresh-button { padding: 9px 11px; }
+  .stat-grid { grid-template-columns: 1fr 1fr; }
+  .stat-card { min-height: 82px; padding: 12px; }
+  .stat-icon { width: 36px; height: 36px; flex-basis: 36px; }
+  .dashboard-tools { grid-template-columns: 1fr; }
+  .detail-drawer { inset: 10px; width: auto; }
+}

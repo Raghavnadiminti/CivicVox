@@ -67,7 +67,7 @@ async def create_livekit_token(payload: LiveKitTokenRequest) -> LiveKitTokenResp
             agent_name="municipal-complaint-agent",
             room=room_name,
             metadata=participant_name,
-            deployment="dev-a8b71f9b",
+            deployment="dev-d5a62a8c",
         )
     )
 
