@@ -252,3 +252,22 @@ The platform consists of four runtime components:
 4. LiveKit voice-agent worker connected to the configured LiveKit project.
 
 The frontend, backend, database, and agent can scale independently, with LiveKit providing the real-time voice transport layer.
+
+## Docker startup
+
+The complete frontend, FastAPI backend, and PostgreSQL database can be started with Docker Compose:
+
+```powershell
+cd C:\Scaler
+docker compose up --build
+```
+
+Open `http://localhost:5173`. The API is available at `http://localhost:8000`, and PostgreSQL uses port `5432`.
+
+To include the optional LiveKit voice agent, add valid LiveKit credentials to the root `.env`, then run:
+
+```powershell
+docker compose --profile voice up --build
+```
+
+Stop and remove containers with `docker compose down`. To remove PostgreSQL data too, use `docker compose down -v`.
