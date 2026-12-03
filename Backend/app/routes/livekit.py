@@ -72,14 +72,14 @@ async def create_livekit_token(payload: LiveKitTokenRequest) -> LiveKitTokenResp
     )
 
         print("AGENT DISPATCH CREATED:", dispatch, flush=True)
-    except Exception:
+    except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={
                 "error": "agent_dispatch_failed",
                 "detail": "The LiveKit voice agent could not be dispatched.",
             },
-        )
+        ) from exc
     finally:
         await api.aclose()
 

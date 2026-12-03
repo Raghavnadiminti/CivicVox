@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
-from sqlalchemy.ext.asyncio import AsyncSession
+from pymongo.asynchronous.database import AsyncDatabase
 
 from app.core.config import Settings, get_settings
 from app.core.database import get_db
@@ -38,7 +40,7 @@ router = APIRouter(prefix="/api/v1/complaints", tags=["complaints"])
 async def create_complaint(
     payload: ComplaintCreate,
     response: Response,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncDatabase[dict[str, Any]] = Depends(get_db),
     settings: Settings = Depends(get_settings),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", max_length=128),
 ) -> ComplaintResponse:
@@ -81,7 +83,7 @@ async def create_complaint(
 )
 async def get_complaint(
     complaint_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncDatabase[dict[str, Any]] = Depends(get_db),
 ) -> ComplaintResponse:
     """Check the status and details of a complaint by ID."""
     try:
@@ -107,7 +109,7 @@ async def get_complaint(
     },
 )
 async def list_complaints(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncDatabase[dict[str, Any]] = Depends(get_db),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     category: str | None = Query(default=None),
@@ -148,17 +150,26 @@ async def list_complaints(
 @router.patch(
     "/{complaint_id}",
     response_model=ComplaintResponse,
-    responses={404: {"model": ErrorResponse, "description": "Complaint not found"}, 503: {"model": ErrorResponse, "description": "Database unavailable"}},
+    responses={
+        404: {"model": ErrorResponse, "description": "Complaint not found"},
+        503: {"model": ErrorResponse, "description": "Database unavailable"},
+    },
 )
 async def update_complaint_status(
     complaint_id: str,
     payload: ComplaintStatusUpdate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncDatabase[dict[str, Any]] = Depends(get_db),
 ) -> ComplaintResponse:
     """Update the workflow status of a complaint."""
     try:
         return await complaint_service.update_complaint_status(db, complaint_id, payload.status)
     except ComplaintNotFoundError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"error": "complaint_not_found", "detail": str(exc)}) from exc
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": "complaint_not_found", "detail": str(exc)},
+        ) from exc
     except DatabaseUnavailableError as exc:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail={"error": "database_unavailable", "detail": str(exc)}) from exc
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"error": "database_unavailable", "detail": str(exc)},
+        ) from exc

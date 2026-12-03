@@ -1,21 +1,17 @@
 services:
-  postgres:
-    image: postgres:16-alpine
+  mongodb:
+    image: mongo:7
     restart: unless-stopped
-    environment:
-      POSTGRES_DB: municipal_complaints
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
     ports:
-      - "5432:5432"
+      - "27017:27017"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - mongo_data:/data/db
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d municipal_complaints"]
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
       interval: 5s
       timeout: 5s
       retries: 20
-      start_period: 5s
+      start_period: 10s
 
   backend:
     build:
@@ -25,13 +21,15 @@ services:
     environment:
       HOST: 0.0.0.0
       PORT: 8000
-      DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/municipal_complaints
-      CORS_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+      MONGODB_URL: ${MONGODB_URL:-mongodb://mongodb:27017}
+      MONGODB_DB_NAME: ${MONGODB_DB_NAME:-municipal_complaints}
+      MONGODB_TIMEOUT_MS: ${MONGODB_TIMEOUT_MS:-10000}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       LIVEKIT_URL: ${LIVEKIT_URL:-}
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
     depends_on:
-      postgres:
+      mongodb:
         condition: service_healthy
     ports:
       - "8000:8000"
@@ -47,7 +45,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
       args:
-        VITE_API_URL: http://localhost:8000
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
     restart: unless-stopped
     depends_on:
       backend:
@@ -79,4 +77,4 @@ services:
         condition: service_healthy
 
 volumes:
-  postgres_data:
+  mongo_data:

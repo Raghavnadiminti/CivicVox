@@ -5,18 +5,14 @@ import logging
 import math
 import re
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
-from sqlalchemy import func, select
-from sqlalchemy.exc import DBAPIError, IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
+from pymongo import DESCENDING, ReturnDocument
+from pymongo.asynchronous.database import AsyncDatabase
+from pymongo.errors import DuplicateKeyError, PyMongoError
 
-from app.models.complaint import (
-    Complaint,
-    ComplaintCategory,
-    ComplaintSequence,
-    ComplaintStatus,
-    PreferredLanguage,
-)
+from app.core.database import COMPLAINTS_COLLECTION, COUNTERS_COLLECTION
+from app.models.complaint import ComplaintCategory, ComplaintStatus, PreferredLanguage
 from app.schemas.complaint import (
     COMPLAINT_ID_PATTERN,
     ComplaintCreate,
@@ -28,26 +24,31 @@ logger = logging.getLogger("backend.complaints")
 
 
 class ComplaintServiceError(Exception):
-    pass
+    """Base domain error for complaint operations."""
 
 
 class ComplaintNotFoundError(ComplaintServiceError):
+    """Raised when a complaint ID does not exist."""
+
     def __init__(self, complaint_id: str) -> None:
         self.complaint_id = complaint_id
         super().__init__(f"Complaint '{complaint_id}' not found")
 
 
 class DuplicateComplaintError(ComplaintServiceError):
+    """Raised when an identical complaint was recently submitted."""
+
     def __init__(self, existing_complaint_id: str, message: str) -> None:
         self.existing_complaint_id = existing_complaint_id
         super().__init__(message)
 
 
 class DatabaseUnavailableError(ComplaintServiceError):
-    pass
+    """Raised when MongoDB fails or times out during an operation."""
 
 
 def compute_dedup_hash(payload: ComplaintCreate) -> str:
+    """Build a deterministic SHA-256 fingerprint for duplicate-submission detection."""
     parts = [
         payload.category.value.lower(),
         " ".join(payload.location.lower().split()),
@@ -58,144 +59,129 @@ def compute_dedup_hash(payload: ComplaintCreate) -> str:
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
 
 
-def _to_response(record: Complaint) -> ComplaintResponse:
-    return ComplaintResponse(
-        complaint_id=record.complaint_id,
-        category=ComplaintCategory(record.category),
-        description=record.description,
-        location=record.location,
-        landmark=record.landmark,
-        citizen_name=record.citizen_name,
-        citizen_phone=record.citizen_phone,
-        preferred_language=PreferredLanguage(record.preferred_language),
-        status=ComplaintStatus(record.status),
-        created_at=record.created_at,
-        updated_at=record.updated_at,
+async def generate_complaint_id(db: AsyncDatabase[dict[str, Any]]) -> str:
+    """Atomically increment the yearly MongoDB sequence counter and format MUN-YYYY-XXXXXX."""
+    year = datetime.now(UTC).year
+    counter_doc = await db[COUNTERS_COLLECTION].find_one_and_update(
+        {"_id": f"complaint_{year}"},
+        {"$inc": {"seq": 1}},
+        upsert=True,
+        return_document=ReturnDocument.AFTER,
     )
+    seq = int(counter_doc["seq"])
+    return f"MUN-{year}-{seq:06d}"
 
 
 async def register_complaint(
-    db: AsyncSession,
+    db: AsyncDatabase[dict[str, Any]],
     payload: ComplaintCreate,
     *,
     idempotency_key: str | None = None,
     duplicate_window_seconds: int = 300,
 ) -> tuple[ComplaintResponse, bool]:
+    """Register a new complaint with idempotency and duplicate-submission protection."""
     effective_key = idempotency_key or payload.idempotency_key
+    complaints = db[COMPLAINTS_COLLECTION]
 
     try:
         if effective_key:
-            existing = (
-                await db.execute(
-                    select(Complaint).where(Complaint.idempotency_key == effective_key)
-                )
-            ).scalar_one_or_none()
+            existing = await complaints.find_one({"idempotency_key": effective_key})
             if existing is not None:
-                return _to_response(existing), True
+                logger.info(
+                    "Idempotent replay returned existing complaint_id=%s",
+                    existing["complaint_id"],
+                )
+                return ComplaintResponse.from_document(existing), True
 
         dedup_hash = compute_dedup_hash(payload)
         if duplicate_window_seconds > 0:
             cutoff = datetime.now(UTC) - timedelta(seconds=duplicate_window_seconds)
-            duplicate = (
-                await db.execute(
-                    select(Complaint)
-                    .where(
-                        Complaint.dedup_hash == dedup_hash,
-                        Complaint.created_at >= cutoff,
-                        Complaint.status != ComplaintStatus.REJECTED.value,
-                    )
-                    .order_by(Complaint.created_at.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-            if duplicate is not None:
-                raise DuplicateComplaintError(
-                    existing_complaint_id=duplicate.complaint_id,
-                    message=f"A matching complaint was already registered recently under ID {duplicate.complaint_id}.",
-                )
-
-        year = datetime.now(UTC).year
-        sequence = (
-            await db.execute(
-                select(ComplaintSequence).where(ComplaintSequence.year == year).with_for_update()
+            duplicate_doc = await complaints.find_one(
+                {
+                    "dedup_hash": dedup_hash,
+                    "created_at": {"$gte": cutoff},
+                    "status": {"$ne": ComplaintStatus.REJECTED.value},
+                },
+                sort=[("created_at", DESCENDING)],
             )
-        ).scalar_one_or_none()
-        if sequence is None:
-            sequence = ComplaintSequence(year=year, seq=1)
-            db.add(sequence)
-        else:
-            sequence.seq += 1
-        complaint_id = f"MUN-{year}-{sequence.seq:06d}"
+            if duplicate_doc is not None:
+                existing_id = duplicate_doc["complaint_id"]
+                logger.info(
+                    "Blocked duplicate complaint submission matching complaint_id=%s",
+                    existing_id,
+                )
+                raise DuplicateComplaintError(
+                    existing_complaint_id=existing_id,
+                    message=f"A matching complaint was already registered recently under ID {existing_id}.",
+                )
 
         now = datetime.now(UTC)
-        record = Complaint(
-            complaint_id=complaint_id,
-            category=payload.category.value,
-            description=payload.description,
-            location=payload.location,
-            landmark=payload.landmark,
-            citizen_name=payload.citizen_name,
-            citizen_phone=payload.citizen_phone,
-            preferred_language=payload.preferred_language.value,
-            status=ComplaintStatus.REGISTERED.value,
-            dedup_hash=dedup_hash,
-            idempotency_key=effective_key,
-            created_at=now,
-            updated_at=now,
-        )
-        db.add(record)
-        await db.commit()
-        await db.refresh(record)
-        logger.info(
-            "Registered complaint_id=%s category=%s language=%s",
-            complaint_id,
-            payload.category.value,
-            payload.preferred_language.value,
-        )
-        return _to_response(record), False
-    except DuplicateComplaintError:
-        await db.rollback()
-        raise
-    except IntegrityError as exc:
-        await db.rollback()
-        if effective_key:
-            existing = (
-                await db.execute(
-                    select(Complaint).where(Complaint.idempotency_key == effective_key)
+        for _attempt in range(3):
+            complaint_id = await generate_complaint_id(db)
+            doc: dict[str, Any] = {
+                "complaint_id": complaint_id,
+                "category": payload.category.value,
+                "description": payload.description,
+                "location": payload.location,
+                "landmark": payload.landmark,
+                "citizen_name": payload.citizen_name,
+                "citizen_phone": payload.citizen_phone,
+                "preferred_language": payload.preferred_language.value,
+                "status": ComplaintStatus.REGISTERED.value,
+                "dedup_hash": dedup_hash,
+                "created_at": now,
+                "updated_at": now,
+            }
+            if effective_key:
+                doc["idempotency_key"] = effective_key
+
+            try:
+                await complaints.insert_one(doc)
+                logger.info(
+                    "Registered complaint_id=%s category=%s language=%s",
+                    complaint_id,
+                    payload.category.value,
+                    payload.preferred_language.value,
                 )
-            ).scalar_one_or_none()
-            if existing is not None:
-                return _to_response(existing), True
-        logger.error("Database integrity error while registering complaint: %s", type(exc).__name__)
-        raise DatabaseUnavailableError(
-            "Database integrity error while registering complaint"
-        ) from exc
-    except DBAPIError as exc:
-        await db.rollback()
-        logger.error("Database error while registering complaint: %s", type(exc).__name__)
+                return ComplaintResponse.from_document(doc), False
+            except DuplicateKeyError as exc:
+                if effective_key:
+                    existing = await complaints.find_one({"idempotency_key": effective_key})
+                    if existing is not None:
+                        return ComplaintResponse.from_document(existing), True
+                logger.warning("DuplicateKeyError while inserting complaint: %s", exc)
+                continue
+
+        raise DatabaseUnavailableError("Unable to allocate a unique complaint ID after retries")
+    except DuplicateComplaintError:
+        raise
+    except PyMongoError as exc:
+        logger.error("MongoDB error in register_complaint: %s", type(exc).__name__)
         raise DatabaseUnavailableError("Database error while registering complaint") from exc
 
 
-async def get_complaint_by_id(db: AsyncSession, complaint_id: str) -> ComplaintResponse:
+async def get_complaint_by_id(
+    db: AsyncDatabase[dict[str, Any]],
+    complaint_id: str,
+) -> ComplaintResponse:
+    """Fetch a single complaint by its municipal complaint ID (e.g. MUN-2026-000001)."""
     normalized = complaint_id.strip().upper()
     if not COMPLAINT_ID_PATTERN.match(normalized):
         raise ComplaintNotFoundError(normalized)
 
     try:
-        record = (
-            await db.execute(select(Complaint).where(Complaint.complaint_id == normalized))
-        ).scalar_one_or_none()
-    except DBAPIError as exc:
-        logger.error("Database error while retrieving complaint: %s", type(exc).__name__)
+        doc = await db[COMPLAINTS_COLLECTION].find_one({"complaint_id": normalized})
+    except PyMongoError as exc:
+        logger.error("MongoDB error in get_complaint_by_id: %s", type(exc).__name__)
         raise DatabaseUnavailableError("Database error while retrieving complaint") from exc
 
-    if record is None:
+    if doc is None:
         raise ComplaintNotFoundError(normalized)
-    return _to_response(record)
+    return ComplaintResponse.from_document(doc)
 
 
 async def list_complaints(
-    db: AsyncSession,
+    db: AsyncDatabase[dict[str, Any]],
     *,
     page: int = 1,
     page_size: int = 20,
@@ -204,45 +190,38 @@ async def list_complaints(
     preferred_language: PreferredLanguage | None = None,
     search: str | None = None,
 ) -> ComplaintListResponse:
-    query = select(Complaint)
-    count_query = select(func.count()).select_from(Complaint)
-
-    filters = []
+    """List complaints with pagination and optional filters."""
+    query: dict[str, Any] = {}
     if category is not None:
-        filters.append(Complaint.category == category.value)
+        query["category"] = category.value
     if status is not None:
-        filters.append(Complaint.status == status.value)
+        query["status"] = status.value
     if preferred_language is not None:
-        filters.append(Complaint.preferred_language == preferred_language.value)
+        query["preferred_language"] = preferred_language.value
     if search and search.strip():
-        escaped = f"%{search.strip()}%"
-        filters.append(
-            Complaint.complaint_id.ilike(escaped)
-            | Complaint.location.ilike(escaped)
-            | Complaint.landmark.ilike(escaped)
-            | Complaint.description.ilike(escaped)
-            | Complaint.citizen_name.ilike(escaped)
-        )
+        escaped = re.escape(search.strip())
+        regex = {"$regex": escaped, "$options": "i"}
+        query["$or"] = [
+            {"complaint_id": regex},
+            {"location": regex},
+            {"landmark": regex},
+            {"description": regex},
+            {"citizen_name": regex},
+        ]
 
-    if filters:
-        query = query.where(*filters)
-        count_query = count_query.where(*filters)
-
+    complaints = db[COMPLAINTS_COLLECTION]
     try:
-        total = int((await db.execute(count_query)).scalar_one())
-        result = await db.execute(
-            query.order_by(Complaint.created_at.desc())
-            .offset((page - 1) * page_size)
-            .limit(page_size)
-        )
-        records = result.scalars().all()
-    except DBAPIError as exc:
-        logger.error("Database error while listing complaints: %s", type(exc).__name__)
+        total = await complaints.count_documents(query)
+        skip = (page - 1) * page_size
+        cursor = complaints.find(query).sort("created_at", DESCENDING).skip(skip).limit(page_size)
+        docs = await cursor.to_list(length=page_size)
+    except PyMongoError as exc:
+        logger.error("MongoDB error in list_complaints: %s", type(exc).__name__)
         raise DatabaseUnavailableError("Database error while listing complaints") from exc
 
     total_pages = math.ceil(total / page_size) if total > 0 else 0
     return ComplaintListResponse(
-        items=[_to_response(record) for record in records],
+        items=[ComplaintResponse.from_document(doc) for doc in docs],
         total=total,
         page=page,
         page_size=page_size,
@@ -251,30 +230,30 @@ async def list_complaints(
 
 
 async def update_complaint_status(
-    db: AsyncSession,
+    db: AsyncDatabase[dict[str, Any]],
     complaint_id: str,
     status: ComplaintStatus,
 ) -> ComplaintResponse:
+    """Update the workflow status of an existing complaint."""
     normalized = complaint_id.strip().upper()
     if not COMPLAINT_ID_PATTERN.match(normalized):
         raise ComplaintNotFoundError(normalized)
 
     try:
-        record = (
-            await db.execute(select(Complaint).where(Complaint.complaint_id == normalized))
-        ).scalar_one_or_none()
-        if record is None:
-            raise ComplaintNotFoundError(normalized)
-
-        record.status = status.value
-        record.updated_at = datetime.now(UTC)
-        await db.commit()
-        await db.refresh(record)
-        return _to_response(record)
-    except ComplaintNotFoundError:
-        await db.rollback()
-        raise
-    except DBAPIError as exc:
-        await db.rollback()
-        logger.error("Database error while updating complaint: %s", type(exc).__name__)
+        updated_doc = await db[COMPLAINTS_COLLECTION].find_one_and_update(
+            {"complaint_id": normalized},
+            {
+                "$set": {
+                    "status": status.value,
+                    "updated_at": datetime.now(UTC),
+                }
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+    except PyMongoError as exc:
+        logger.error("MongoDB error in update_complaint_status: %s", type(exc).__name__)
         raise DatabaseUnavailableError("Database error while updating complaint") from exc
+
+    if updated_doc is None:
+        raise ComplaintNotFoundError(normalized)
+    return ComplaintResponse.from_document(updated_doc)

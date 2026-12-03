@@ -15,6 +15,5 @@ def configure_logging(level: str = "INFO") -> None:
         force=True,
     )
     if numeric_level > logging.DEBUG:
-        logging.getLogger("asyncpg").setLevel(logging.WARNING)
-        logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
+        logging.getLogger("pymongo").setLevel(logging.WARNING)
         logging.getLogger("uvicorn.access").setLevel(logging.INFO)
