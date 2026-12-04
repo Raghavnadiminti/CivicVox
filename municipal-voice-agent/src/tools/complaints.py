@@ -11,7 +11,7 @@ logger = logging.getLogger("municipal.tools")
 
 
 def _backend_url() -> str:
-    return os.getenv("BACKEND_API_URL", "http://127.0.0.1:8000").rstrip("/")
+    return os.getenv("BACKEND_API_URL", "https://civicvox-2b8s.onrender.com").rstrip("/")
 
 
 def _timeout() -> float:
